@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <title>Laser Grid Game</title>
+  <style>
+    body {
+      background-color: #2b2b2b;
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      font-family: Arial, sans-serif;
+      height: 100vh;
+      margin: 0;
+      padding: 20px;
+    }
+    #grid {
+      display: grid;
+      gap: 2px;
+      margin-top: 20px;
+    }
+    .cell {
+      width: 70px;
+      height: 70px;
+      background-color: black;
+      border: 1px solid rgb(239 68 68);
+      cursor: pointer;
+      transition: background-color 0.2s;
+    }
+    .selected {
+      background-color: #cc5500 !important; /* dark orange */
+    }
+    .laser {
+      background-color: #8b0000 !important; /* dark red */
+    }
+    #controls {
+      margin-top: 20px;
+    }
+    button {
+      margin: 5px;
+      padding: 8px 12px;
+      background: #444;
+      color: white;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #666;
+    }
+    input {
+      padding: 5px;
+      margin-left: 5px;
+      width: 80px;
+    }
+    .winning {
+        color: darkgreen;
+        font-weight: bold;
+    }
+    .loosing {
+        color: red;
+        font-weight: bold;
+    }
+    
+    #results {
+        margin-top: 10px;
+    }
+
+    #results > div {
+        margin-top: 3px;
+        margin-bottom: 3px;
+    }
+
+    #status, #wager, #nextWager, #totals {
+        text-align: center;
+        margin-bottom: 10px;
+    }
+  </style>
+</head>
+<body>
+  <h2>Laser Grid Game</h2>
+  <div id="startgame">
+    <label>Place a bet: <input type="number" id="betInput" value="100"></label>
+    <button onclick="startGame()">Start game</button>
+  </div>
+
+  <div id="grid"></div>
+
+  <div id="controls" style="display:none;">
+    <button onclick="cashOut()">Stop game / Take profit</button>
+  </div>
+
+  <div id="results">
+      <div id="status"></div>
+      <div id="wager"></div>
+      <div id="nextWager"></div>
+      <br />
+      <div id="totals"></div>
+  </div>
+
+  <script>
+    let cols, rows, round, selectedCell, baseBet, currentPayout, totalIn, totalOut;
+    let awaitingSelection = false;
+    let gameLost = false;
+
+    let returnrate = 0.95;
+    const multipliers = [1.0555555555555556,1.1728395061728396,1.3194444444444446,1.4843750000000002,1.6964285714285714,1.9387755102040816,
+                         2.2619047619047614,2.6388888888888888,3.1666666666666665,3.7999999999999998,4.7499999999999998,5.9374999999999998,
+                         7.916666666666663,10.555555555555552,15.833333333333323,23.749999999999982,47.499999999999964,94.99999999999993,188.2222223,0];
+
+    const grid = document.getElementById("grid");
+    const status = document.getElementById("status");
+    const wager = document.getElementById("wager");
+    const nextWager = document.getElementById("nextWager");
+    const totals = document.getElementById("totals");
+    totalIn = 0; totalOut = 0;
+
+    function startGame() {
+      baseBet = parseFloat(document.getElementById("betInput").value);
+      if (isNaN(baseBet) || baseBet <= 0) {
+        alert("Please give me a bet! (A positive number.)");
+        return;
+      }
+      
+      totalIn += baseBet;
+      displayTotal();
+      cols = 10;
+      rows = 10;
+      round = 0;
+      currentPayout = baseBet;
+      selectedCell = null;
+      createGrid(rows, cols);
+      status.textContent = "Choose a cell to start.";
+      status.removeAttribute("class");
+      wager.textContent = `Current bet: ${currentPayout.toFixed(0)}`;
+      nextWager.textContent = "";
+      document.getElementById("controls").style.display = "block";
+      document.getElementById("startgame").style.display = "none";
+      
+      let projected = baseBet * 10 / 9 * returnrate;
+      nextWager.textContent = `Expected in next round: ${projected.toFixed(0)} (${multipliers[round].toFixed(6)}x)`;
+      
+      awaitingSelection = true;
+    }
+
+    function createGrid(rows, cols) {
+      grid.innerHTML = "";
+      grid.style.gridTemplateColumns = `repeat(${cols}, 70px)`;
+      grid.style.gridTemplateRows = `repeat(${rows}, 70px)`;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const cell = document.createElement("div");
+          cell.classList.add("cell");
+          cell.dataset.row = r;
+          cell.dataset.col = c;
+          cell.addEventListener("click", () => selectCell(cell));
+          grid.appendChild(cell);
+        }
+      }
+    }
+
+    function selectCell(cell) {
+      if (!awaitingSelection) return;
+      if (status.textContent.includes("You lost") || status.textContent.includes("You stopped")) return;
+      if (selectedCell) selectedCell.classList.remove("selected");
+
+      cell.classList.add("selected");
+      selectedCell = cell;
+      status.textContent = `Selected cell: row ${parseInt(cell.dataset.row)+1}, column ${parseInt(cell.dataset.col)+1}. Laser firing in progress...`;
+      awaitingSelection = false;
+      setTimeout(() => playRound(), 500);
+    }
+
+    function playRound() {
+      if (!selectedCell) {
+        alert("Please select a cell first!");
+        awaitingSelection = true;
+        return;
+      }
+
+      round++;
+      const isColumnRound = round % 2 === 1;
+      let X = isColumnRound ? cols : rows;
+      if (X <= 1) {
+        youWon();
+        return;
+      }
+
+      let target = Math.floor(Math.random() * X);
+      highlightAndRemove(isColumnRound ? "col" : "row", target, X);
+
+      if (isColumnRound) cols--; else rows--;
+    }
+
+    function highlightAndRemove(type, index, X) {
+      const cells = Array.from(document.querySelectorAll(".cell"));
+      const toRemove = [];
+
+      cells.forEach(cell => {
+        const r = parseInt(cell.dataset.row);
+        const c = parseInt(cell.dataset.col);
+        if ((type === "col" && c === index) || (type === "row" && r === index)) {
+          cell.classList.add("laser");
+          toRemove.push(cell);
+        }
+      });
+
+      if (toRemove.includes(selectedCell)) {
+        status.textContent = "You lost!";
+        status.className += " loosing"
+        document.getElementById("controls").style.display = "none";
+        document.getElementById("startgame").style.display = "block";
+        gameLost = true;
+        displayTotal();
+        return;
+      } else {
+        //const multiplier = (X / (X - 1)) * returnrate;
+        //currentPayout *= multiplier;
+        const multiplier = multipliers[round-1];
+        currentPayout = baseBet * multiplier;
+        status.textContent = "You survived this round! Choose a new cell to continue or exit.";
+        wager.innerHTML = `Starting bet: ${baseBet.toFixed(0)},&nbsp;&nbsp;&nbsp;Current bet: ${currentPayout.toFixed(0)}`;
+        
+        let nextX = (round % 2 === 1) ? rows : cols;
+        if (nextX > 1) {
+          //let nextMultiplier = (nextX / (nextX - 1)) * returnrate;
+          //let projected = currentPayout * nextMultiplier;
+          //let multiplier = projected / baseBet;
+          //nextWager.textContent = `Expected in next round: ${projected.toFixed(0)}, ${nextX}, (${multiplier.toFixed(2)}x)`;
+
+          let nextMultiplier = multipliers[round];
+          let projected = baseBet * nextMultiplier;
+          nextWager.textContent = `Expected in next round: ${projected.toFixed(0)} (${nextMultiplier.toFixed(6)}x)`;
+          
+        } else {
+          nextWager.textContent = "";
+        }
+        
+        displayTotal();
+      }
+
+      if (cols <= 1 || rows <= 1) {
+        youWon();
+      }
+      else {
+        setTimeout(() => {
+          toRemove.forEach(cell => cell.remove());
+          rebuildGrid();
+          awaitingSelection = true;
+        }, 500);
+      }
+    }
+
+    function rebuildGrid() {
+      const oldCells = Array.from(document.querySelectorAll(".cell"));
+      const newGrid = [];
+
+      oldCells.forEach(cell => {
+        const r = parseInt(cell.dataset.row);
+        const c = parseInt(cell.dataset.col);
+        newGrid.push({row: r, col: c, selected: cell.classList.contains("selected")});
+      });
+
+      createGrid(rows, cols);
+      selectedCell = null;
+    }
+
+    function cashOut() {
+      var winning = currentPayout - baseBet;
+      status.textContent = `You stopped playing! Your winnings: ${winning.toFixed(0)}`;
+      status.className += " winning"
+      document.getElementById("controls").style.display = "none";
+      document.getElementById("startgame").style.display = "block";
+      awaitingSelection = false;
+      totalOut += currentPayout;
+      displayTotal();
+    }
+
+    function youWon() {
+      var winning = currentPayout - baseBet;
+      status.textContent = `Congratulations, you have played through the game! Your prize: ${winning.toFixed(0)}`;
+      status.className += " winning"
+      document.getElementById("controls").style.display = "none";
+      document.getElementById("startgame").style.display = "block";
+      awaitingSelection = false;
+      totalOut += currentPayout;
+      displayTotal();
+    }
+
+    function displayTotal() {
+      var balance = totalOut - baseBet;
+      if (gameLost) {
+        totals.innerHTML = `Your balance: ${balance.toFixed(0)}`;
+      }
+      else {
+        var cashout = currentPayout - baseBet;
+        totals.innerHTML = `Your balance: ${balance.toFixed(0)}&nbsp;&nbsp;&nbsp;(If you exit now: ${cashout.toFixed(0)})`;
+      }
+    }
+  </script>
+</body>
+</html>
+
